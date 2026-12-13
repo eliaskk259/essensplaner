@@ -1,6 +1,7 @@
 import { FIREBASE_CONFIG, DEFAULT_PERIOD, SHOPS, SPECIAL_DAYS, SHELF } from "./config.js";
 import { LocalStore, createFirebaseStore } from "./store.js";
-import { EXAMPLE_DISHES, EXAMPLE_SLOTS, SHELF_HINTS } from "./examples.js";
+import { SHELF_HINTS } from "./examples.js";
+import { START_VERSION, START_DISHES, START_SLOTS, START_ITEMS } from "./startdaten.js";
 
 // ---------- Grundlagen ----------
 const MEALS = [
@@ -72,7 +73,8 @@ function buildShopping() {
   for (const date of days) for (const m of MEALS) {
     const slot = S.slots[`${date}_${m.id}`];
     for (const entry of slot?.dishes || []) {
-      const dish = S.dishes[entry.id];
+      if (entry.type === "note") continue;
+      const dish = entry.type === "item" ? { name: MEAL_LABEL[m.id], ingredients: [entry] } : S.dishes[entry.id];
       if (!dish) continue;
       for (const ing of dish.ingredients || []) {
         if (!ing.n?.trim()) continue;
@@ -127,7 +129,7 @@ function render() {
 }
 
 function renderPlan() {
-  return `<div class="hint-line">Tippe auf <b>+</b>, um ein Gericht einzuplanen.</div>` + periodDays().map(date => {
+  return `<div class="hint-line">Tippe auf <b>+</b>, um ein Gericht, ein Lebensmittel oder eine Notiz einzuplanen.</div>` + periodDays().map(date => {
     const info = dayInfo(date);
     const badge = !info.open ? `<span class="shopbadge closed">Läden zu</span>`
       : info.short ? `<span class="shopbadge short">Läden bis ${hm(info.shops.reduce((a, s) => s.close > a ? s.close : a, "00:00"))} Uhr</span>`
@@ -137,10 +139,12 @@ function renderPlan() {
       ${MEALS.map(m => {
         const slot = S.slots[`${date}_${m.id}`];
         const chips = (slot?.dishes || []).map((e, i) => {
+          if (e.type === "item") return `<button class="chip item" data-act="planned" data-slot="${date}_${m.id}" data-i="${i}">${esc(e.n)}${e.m ? ` <span class="pers">${esc(e.m)}</span>` : ""}</button>`;
+          if (e.type === "note") return `<button class="chip note" data-act="planned" data-slot="${date}_${m.id}" data-i="${i}">${esc(e.text)}</button>`;
           const d = S.dishes[e.id];
           return `<button class="chip" data-act="planned" data-slot="${date}_${m.id}" data-i="${i}">${esc(d ? d.name : "Gelöschtes Gericht")}${e.persons ? `<span class="pers">${e.persons} P.</span>` : ""}</button>`;
         }).join("");
-        return `<div class="meal"><div class="meal-label">${m.label}</div><div class="meal-chips">${chips}<button class="add" data-act="pick" data-slot="${date}_${m.id}" aria-label="Gericht hinzufügen">+</button></div></div>`;
+        return `<div class="meal"><div class="meal-label">${m.label}</div><div class="meal-chips">${chips}<button class="add" data-act="pick" data-slot="${date}_${m.id}" aria-label="Hinzufügen">+</button></div></div>`;
       }).join("")}
     </section>`;
   }).join("");
@@ -210,24 +214,62 @@ function renderDishes() {
 
 // ---------- Bottom-Sheet ----------
 function openSheet(html, cls = "") {
-  $("#sheet").innerHTML = `<div class="sheet-inner ${cls}"><div class="grip"></div>${html}</div>`;
+  const keep = $(".sheet-inner")?.scrollTop || 0;
+  $("#sheet").innerHTML = `<div class="sheet-inner ${cls}"><div class="grip"></div><button class="sheet-x" data-act="close" aria-label="Schließen">×</button>${html}</div>`;
+  if (document.body.classList.contains("sheet-open")) $(".sheet-inner").scrollTop = keep;
   document.body.classList.add("sheet-open");
 }
 function closeSheet() { document.body.classList.remove("sheet-open"); $("#sheet").innerHTML = ""; S.sheetCtx = null; render(); }
 
 function sheetPick(slotId) {
   const [date, meal] = slotId.split("_");
-  const list = Object.entries(S.dishes).sort((a, b) => ((b[1].meal === meal) - (a[1].meal === meal)) || a[1].name.localeCompare(b[1].name, "de"));
-  openSheet(`<h3>${MEAL_LABEL[meal]} · ${fmt(date)}</h3>
-    <input class="search" type="search" placeholder="Gericht suchen" data-act="pick-search">
+  const mode = S.pickMode || "dish";
+  const tabs = [["dish", "Gericht"], ["item", "Lebensmittel"], ["note", "Notiz"]].map(([k, l]) => `<button class="seg ${mode === k ? "on" : ""}" data-act="pick-mode" data-v="${k}" data-slot="${slotId}">${l}</button>`).join("");
+  let body = "";
+  if (mode === "dish") {
+    const list = Object.entries(S.dishes).sort((a, b) => ((b[1].meal === meal) - (a[1].meal === meal)) || a[1].name.localeCompare(b[1].name, "de"));
+    body = `<input class="search" type="search" placeholder="Gericht suchen" data-act="pick-search">
     <div class="pick-list">${list.map(([id, d]) => `<button class="pick-row" data-act="pick-dish" data-slot="${slotId}" data-id="${id}" data-name="${esc(norm(d.name))}">
-      <span>${esc(d.name)}</span><span class="muted small">${d.meal ? MEAL_LABEL[d.meal] : ""}</span></button>`).join("")}</div>
-    <button class="btn secondary wide" data-act="new-dish" data-slot="${slotId}">+ Neues Gericht anlegen</button>`);
+      <span>${esc(d.name)}</span><span class="muted small">${d.meal ? MEAL_LABEL[d.meal] : ""}</span></button>`).join("") || `<div class="pad muted small">Noch keine Gerichte.</div>`}</div>
+    <button class="btn secondary wide" data-act="new-dish" data-slot="${slotId}">+ Neues Gericht anlegen</button>`;
+  } else if (mode === "item") {
+    const here = (S.slots[slotId]?.dishes || []).filter(e => e.type === "item").map(e => esc(e.n)).join(", ");
+    body = `<p class="muted small">Einzelnes Lebensmittel nur für diese Mahlzeit. Es kommt auf die Einkaufsliste, wird aber nicht als Gericht gespeichert.</p>
+    <input class="inp" id="pi-n" placeholder="z. B. Lachs" autocomplete="off">
+    <input class="inp" id="pi-m" placeholder="Menge (optional)" autocomplete="off">
+    <div class="segs small">${shelfSegs(S.pickShelf || "tage", "pick-shelf")}</div>
+    <button class="btn primary wide" data-act="pick-item" data-slot="${slotId}">Hinzufügen</button>
+    ${here ? `<p class="small added">Schon dabei: ${here}</p>` : ""}`;
+  } else {
+    body = `<p class="muted small">Zum Beispiel „Auswärts essen“ oder „Reste“. Kommt nicht auf die Einkaufsliste.</p>
+    <textarea class="inp" id="pn-t" rows="2" placeholder="Notiz"></textarea>
+    <button class="btn primary wide" data-act="pick-note" data-slot="${slotId}">Speichern</button>`;
+  }
+  openSheet(`<h3>${MEAL_LABEL[meal]} · ${fmt(date)}</h3><div class="segs tabs3">${tabs}</div>${body}`);
+  S.sheetCtx = { kind: "pick", slotId };
+}
+const shelfSegs = (cur, act, i = "") => Object.entries(SHELF).map(([k, v]) => `<button class="seg s-${k} ${cur === k ? "on" : ""}" data-act="${act}" data-i="${i}" data-v="${k}">${v.short}</button>`).join("");
+
+function sheetEntry(slotId, i, e) {
+  const [date, meal] = slotId.split("_");
+  const head = `<p class="muted">${MEAL_LABEL[meal]} · ${fmtLong(date)}</p>`;
+  const btns = `<div class="row-btns"><button class="btn danger-ghost" data-act="unplan" data-slot="${slotId}" data-i="${i}">Aus Plan entfernen</button>
+    <button class="btn primary" data-act="entry-save" data-slot="${slotId}" data-i="${i}">Speichern</button></div>`;
+  if (e.type === "item") {
+    S.entryShelf = S.entryShelf || e.s || "tage";
+    openSheet(`<h3>Lebensmittel</h3>${head}
+      <input class="inp" id="pe-n" value="${esc(e.n)}"><input class="inp" id="pe-m" value="${esc(e.m)}" placeholder="Menge (optional)">
+      <div class="segs small">${shelfSegs(S.entryShelf, "entry-shelf")}</div>${btns}`);
+  } else {
+    openSheet(`<h3>Notiz</h3>${head}<textarea class="inp" id="pe-t" rows="2">${esc(e.text)}</textarea>${btns}`);
+  }
+  S.sheetCtx = { kind: "entry", slotId, i };
 }
 
 function sheetPlanned(slotId, i) {
   const [date, meal] = slotId.split("_");
   const e = S.slots[slotId]?.dishes?.[i]; if (!e) return;
+  if (e.type) return sheetEntry(slotId, i, e);
   const d = S.dishes[e.id] || { name: "Gelöschtes Gericht", ingredients: [] };
   const withPP = (d.ingredients || []).filter(x => x.pp);
   const persons = e.persons || S.tmpPersons || 4;
@@ -319,9 +361,7 @@ function sheetSettings() {
     <button class="btn primary wide" data-act="period-save">Zeitraum speichern</button>
     <label class="lbl">Öffnungszeiten (Fürth i. Odw.)</label>
     <div class="hours">${days.map(d => { const i = dayInfo(d); return `<div class="hrow ${i.open ? (i.short ? "short" : "") : "closed"}"><span>${fmt(d)}</span><span>${i.open ? esc(shopLine(i)) : "geschlossen" + (i.note ? " · " + esc(i.note) : "")}</span></div>`; }).join("")}</div>
-    <p class="muted small">* geschätzt. Stand 13.12.2026, Angaben ohne Gewähr.</p>
-    <label class="lbl">Beispiel-Gerichte</label>
-    <button class="btn danger-ghost wide" data-act="remove-examples">Alle Beispiel-Gerichte löschen</button>`, "tall");
+    <p class="muted small">* geschätzt. Stand 13.12.2026, Angaben ohne Gewähr.</p>`, "tall");
 }
 
 // ---------- Ereignisse ----------
@@ -336,13 +376,33 @@ document.addEventListener("click", async ev => {
   const a = t.dataset.act, slot = t.dataset.slot, i = +t.dataset.i;
   switch (a) {
     case "close": return closeSheet();
-    case "pick": return sheetPick(slot);
+    case "pick": S.pickMode = "dish"; S.pickShelf = null; S.pickShelfTouched = false; return sheetPick(slot);
+    case "pick-mode": S.pickMode = t.dataset.v; sheetPick(slot); return $(S.pickMode === "item" ? "#pi-n" : "#pn-t")?.focus();
+    case "pick-shelf": S.pickShelf = t.dataset.v; S.pickShelfTouched = true; return document.querySelectorAll('[data-act="pick-shelf"]').forEach(b => b.classList.toggle("on", b === t));
+    case "entry-shelf": S.entryShelf = t.dataset.v; return document.querySelectorAll('[data-act="entry-shelf"]').forEach(b => b.classList.toggle("on", b === t));
+    case "pick-item": {
+      const n = $("#pi-n").value.trim(); if (!n) return $("#pi-n").focus();
+      const cur = S.slots[slot]?.dishes || [];
+      await store.put("slots", slot, { dishes: [...cur, { type: "item", n, m: $("#pi-m").value.trim(), s: S.pickShelf || "tage" }] });
+      S.pickShelf = null; S.pickShelfTouched = false; sheetPick(slot); return $("#pi-n").focus();
+    }
+    case "pick-note": {
+      const text = $("#pn-t").value.trim(); if (!text) return $("#pn-t").focus();
+      const cur = S.slots[slot]?.dishes || [];
+      await store.put("slots", slot, { dishes: [...cur, { type: "note", text }] }); return closeSheet();
+    }
+    case "entry-save": {
+      const ds = [...S.slots[slot].dishes]; const e = { ...ds[i] };
+      if (e.type === "item") { e.n = $("#pe-n").value.trim() || e.n; e.m = $("#pe-m").value.trim(); e.s = S.entryShelf || e.s; }
+      else e.text = $("#pe-t").value.trim() || e.text;
+      ds[i] = e; await store.put("slots", slot, { dishes: ds }); return closeSheet();
+    }
     case "pick-dish": {
       const cur = S.slots[slot]?.dishes || [];
       await store.put("slots", slot, { dishes: [...cur, { id: t.dataset.id }] });
       return closeSheet();
     }
-    case "planned": S.mvOpen = false; S.tmpPersons = null; return sheetPlanned(slot, i);
+    case "planned": S.mvOpen = false; S.tmpPersons = null; S.entryShelf = null; return sheetPlanned(slot, i);
     case "mv-open": S.mvOpen = true; return sheetPlanned(slot, i);
     case "persons-tmp": S.tmpPersons = Math.max(1, (S.tmpPersons || 4) + +t.dataset.d); return sheetPlanned(S.sheetCtx.slotId, S.sheetCtx.i);
     case "persons-set": {
@@ -406,11 +466,6 @@ document.addEventListener("click", async ev => {
       else { await navigator.clipboard.writeText(url); t.textContent = "Kopiert ✓"; }
       return;
     }
-    case "remove-examples": {
-      if (!armed(t, "Nochmal tippen: Beispiele samt Planeinträgen löschen")) return;
-      await removeDishes(Object.keys(S.dishes).filter(id => S.dishes[id].example));
-      return closeSheet();
-    }
   }
 });
 
@@ -418,6 +473,11 @@ document.addEventListener("input", ev => {
   const t = ev.target;
   if (t.dataset.act === "dish-search") { S.dishSearch = t.value; const pos = t.selectionStart; render(); const n = $(".search"); n.focus(); n.setSelectionRange(pos, pos); return; }
   if (t.dataset.act === "pick-search") { const q = norm(t.value); document.querySelectorAll(".pick-row").forEach(r => r.style.display = r.dataset.name.includes(q) ? "" : "none"); return; }
+  if (t.id === "pi-n" && !S.pickShelfTouched) {
+    const h = SHELF_HINTS.find(([re]) => re.test(t.value));
+    if (h) { S.pickShelf = h[1]; document.querySelectorAll('[data-act="pick-shelf"]').forEach(b => b.classList.toggle("on", b.dataset.v === h[1])); }
+    return;
+  }
   if (t.dataset.f === "name") draft.name = t.value;
   if (t.dataset.ing !== undefined) {
     const x = draft.ingredients[+t.dataset.ing], k = t.dataset.k;
@@ -448,9 +508,44 @@ function armed(btn, text) {
   return false;
 }
 
+// Fenster nach unten wischen zum Schließen
+{
+  let y0 = null, dy = 0, el = null;
+  document.addEventListener("touchstart", e => {
+    el = e.target.closest(".sheet-inner");
+    const onGrip = e.target.closest(".grip, h3, .sheet-x");
+    y0 = el && (el.scrollTop <= 0 || onGrip) ? e.touches[0].clientY : null; dy = 0;
+  }, { passive: true });
+  document.addEventListener("touchmove", e => {
+    if (y0 === null || !el) return;
+    dy = e.touches[0].clientY - y0;
+    if (dy > 0) { el.style.transform = `translateY(${dy}px)`; el.style.transition = "none"; }
+  }, { passive: true });
+  document.addEventListener("touchend", () => {
+    if (y0 === null || !el) return;
+    el.style.transition = "transform .2s"; 
+    if (dy > 90) { el.style.transform = "translateY(100%)"; setTimeout(closeSheet, 180); }
+    else el.style.transform = "";
+    y0 = null;
+  });
+}
+
 // ---------- Start ----------
 function icon(n) {
   if (n === "cal") return `<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/></svg>`;
+}
+
+// Excel-Startdaten genau einmal einspielen (vorhandene Einträge bleiben erhalten)
+async function applyStart() {
+  if (S.meta.startdaten?.v === START_VERSION) return;
+  await store.put("meta", "startdaten", { v: START_VERSION, at: new Date().toISOString() });
+  for (const [id, d] of Object.entries(START_DISHES)) if (!S.dishes[id]) await store.put("dishes", id, d);
+  for (const [sid, entries] of Object.entries(START_SLOTS)) {
+    const cur = S.slots[sid]?.dishes || [];
+    const add = entries.filter(e => !cur.some(c => c.sid && c.sid === e.sid));
+    if (add.length) await store.put("slots", sid, { dishes: [...cur, ...add] });
+  }
+  for (const [id, it] of Object.entries(START_ITEMS)) if (!S.items[id]) await store.put("items", id, it);
 }
 
 function startSync() {
@@ -459,7 +554,7 @@ function startSync() {
     let first = true;
     store.subscribe(c, data => {
       S[c] = data;
-      if (first) { first = false; if (--pending === 0) S.ready = true; }
+      if (first) { first = false; if (--pending === 0) { S.ready = true; applyStart(); } }
       if (S.ready) { if (!document.body.classList.contains("sheet-open") || S.sheetCtx?.kind !== "dish") render(); if (document.body.classList.contains("sheet-open") && S.sheetCtx?.kind === "planned" && c === "slots") sheetPlanned(S.sheetCtx.slotId, S.sheetCtx.i); }
     });
   }
@@ -489,17 +584,10 @@ async function boot(seed = false) {
     if (!params.get("f")) history.replaceState(null, "", location.pathname + "?f=" + key);
     S.familyKey = key;
     store = await createFirebaseStore(FIREBASE_CONFIG, key);
-    if (localStorage.getItem("ep_seed") === key) {
-      localStorage.removeItem("ep_seed");
-      for (const [id, d] of Object.entries(EXAMPLE_DISHES)) store.put("dishes", id, d);
-    }
+    localStorage.removeItem("ep_seed");
     $("#mode").textContent = "";
   } else {
     store = new LocalStore();
-    if (store.isEmpty()) {
-      for (const [id, d] of Object.entries(EXAMPLE_DISHES)) await store.put("dishes", id, d);
-      for (const [id, d] of Object.entries(EXAMPLE_SLOTS)) await store.put("slots", id, d);
-    }
     $("#mode").textContent = "Demo";
   }
   startSync();

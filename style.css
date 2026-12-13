@@ -154,3 +154,13 @@ body.sheet-open { overflow: hidden; }
 .hrow.short { background: #fffbeb; color: #92400e; }
 .setup { background: #fff; border-radius: 14px; padding: 20px; margin-top: 20px; line-height: 1.5; }
 .btn.armed { background: var(--red); color: #fff; }
+.chip.item { background: #fff; color: var(--plan); border: 1.5px solid var(--plan); padding: 5.5px 10px; }
+.chip.item .pers { background: var(--plan-bg); }
+.chip.note { background: #f3f4f6; color: #374151; font-style: italic; font-weight: 400; }
+.sheet-inner { position: relative; }
+.sheet-x { position: absolute; top: 8px; right: 10px; width: 36px; height: 36px; border-radius: 50%; background: #f3f4f6; color: #6b7280; font-size: 22px; line-height: 1; }
+.segs.tabs3 { margin: 10px 0 12px; }
+.segs.tabs3 .seg { flex: 1; text-align: center; }
+textarea.inp { resize: vertical; font-family: inherit; }
+.added { color: var(--einkauf); margin-top: 8px; }
+.sheet-inner h3 { padding-right: 44px; }
