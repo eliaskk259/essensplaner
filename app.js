@@ -474,9 +474,10 @@ function setupScreen() {
   </div>`;
   $("#create-family").onclick = async () => {
     const key = Array.from(crypto.getRandomValues(new Uint8Array(18)), b => "abcdefghijkmnpqrstuvwxyz23456789"[b % 32]).join("");
-    history.replaceState(null, "", "?f=" + key);
+    // echtes Neuladen mit Schlüssel in der Adresse, damit „Zum Home-Bildschirm“ den Schlüssel mitnimmt
     localStorage.setItem("ep_family", key);
-    await boot(true);
+    localStorage.setItem("ep_seed", key);
+    location.replace(location.pathname + "?f=" + key);
   };
 }
 
@@ -485,9 +486,13 @@ async function boot(seed = false) {
     const key = params.get("f") || new URLSearchParams(location.search).get("f") || localStorage.getItem("ep_family");
     if (!key) return setupScreen();
     localStorage.setItem("ep_family", key);
+    if (!params.get("f")) history.replaceState(null, "", location.pathname + "?f=" + key);
     S.familyKey = key;
     store = await createFirebaseStore(FIREBASE_CONFIG, key);
-    if (seed) for (const [id, d] of Object.entries(EXAMPLE_DISHES)) await store.put("dishes", id, d);
+    if (localStorage.getItem("ep_seed") === key) {
+      localStorage.removeItem("ep_seed");
+      for (const [id, d] of Object.entries(EXAMPLE_DISHES)) store.put("dishes", id, d);
+    }
     $("#mode").textContent = "";
   } else {
     store = new LocalStore();
