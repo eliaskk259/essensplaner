@@ -1,0 +1,14 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Zugriff nur mit dem geheimen Familienschlüssel (mind. 16 Zeichen) im Pfad.
+    // Ein Auflisten aller Familien ist nicht möglich.
+    function ok(family, coll) {
+      return family.size() >= 16 && coll in ['dishes', 'slots', 'items', 'meta'];
+    }
+    match /families/{family}/{coll}/{doc} {
+      allow read, delete: if ok(family, coll);
+      allow create, update: if ok(family, coll) && request.resource.data.keys().size() < 20;
+    }
+  }
+}
